@@ -570,6 +570,12 @@
     <script>
         const API_KEY = 'RGAPI-7c08e795-9032-483c-85d1-d697160a7048';
         
+        // 모든 라이엇 서버 지역
+        const REGIONS = {
+            account: ['americas', 'asia', 'europe', 'sea'],
+            match: ['na', 'eu', 'ap', 'kr', 'br', 'latam']
+        };
+        
         async function searchPlayer() {
             const gameName = document.getElementById('gameName').value.trim();
             const tagLine = document.getElementById('tagLine').value.trim();
@@ -584,37 +590,80 @@
             hideResults();
             
             try {
-                // 1. PUUID 가져오기
-                const accountUrl = `https://asia.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}?api_key=${API_KEY}`;
-                const accountResponse = await fetch(accountUrl);
+                // 1. 모든 지역에서 PUUID 찾기 (자동 감지)
+                let accountData = null;
+                let foundRegion = null;
                 
-                if (!accountResponse.ok) {
+                for (const region of REGIONS.account) {
+                    try {
+                        const accountUrl = `https://${region}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}?api_key=${API_KEY}`;
+                        const accountResponse = await fetch(accountUrl);
+                        
+                        if (accountResponse.ok) {
+                            accountData = await accountResponse.json();
+                            foundRegion = region;
+                            break;
+                        }
+                    } catch (e) {
+                        continue;
+                    }
+                }
+                
+                if (!accountData) {
                     throw new Error('플레이어를 찾을 수 없습니다. 닉네임과 태그를 확인해주세요.');
                 }
                 
-                const accountData = await accountResponse.json();
                 const puuid = accountData.puuid;
                 
-                // 2. 매치 리스트 가져오기
-                const matchListUrl = `https://ap.api.riotgames.com/val/match/v1/matchlists/by-puuid/${puuid}?api_key=${API_KEY}`;
-                const matchListResponse = await fetch(matchListUrl);
+                // 2. 매치 지역 결정 (account 지역에 따라)
+                const matchRegionMap = {
+                    'americas': ['na', 'br', 'latam'],
+                    'asia': ['ap', 'kr'],
+                    'europe': ['eu'],
+                    'sea': ['ap']
+                };
                 
-                if (!matchListResponse.ok) {
-                    throw new Error('매치 기록을 가져올 수 없습니다.');
+                const possibleMatchRegions = matchRegionMap[foundRegion] || ['ap'];
+                
+                // 3. 매치 리스트 가져오기 (가능한 매치 지역 시도)
+                let matchListData = null;
+                let matchRegion = null;
+                
+                for (const region of possibleMatchRegions) {
+                    try {
+                        const matchListUrl = `https://${region}.api.riotgames.com/val/match/v1/matchlists/by-puuid/${puuid}?api_key=${API_KEY}`;
+                        const matchListResponse = await fetch(matchListUrl);
+                        
+                        if (matchListResponse.ok) {
+                            matchListData = await matchListResponse.json();
+                            matchRegion = region;
+                            break;
+                        }
+                    } catch (e) {
+                        continue;
+                    }
                 }
                 
-                const matchListData = await matchListResponse.json();
+                if (!matchListData || !matchListData.history || matchListData.history.length === 0) {
+                    throw new Error('매치 기록을 찾을 수 없습니다. 최근 게임 기록이 없을 수 있습니다.');
+                }
+                
                 const matchIds = matchListData.history.slice(0, 10).map(m => m.matchId);
                 
-                // 3. 각 매치 상세 정보 가져오기
+                // 4. 각 매치 상세 정보 가져오기
                 const matchPromises = matchIds.map(matchId => 
-                    fetch(`https://ap.api.riotgames.com/val/match/v1/matches/${matchId}?api_key=${API_KEY}`)
+                    fetch(`https://${matchRegion}.api.riotgames.com/val/match/v1/matches/${matchId}?api_key=${API_KEY}`)
                         .then(res => res.json())
+                        .catch(e => null)
                 );
                 
-                const matches = await Promise.all(matchPromises);
+                const matches = (await Promise.all(matchPromises)).filter(m => m !== null);
                 
-                displayResults(gameName, tagLine, puuid, matches);
+                if (matches.length === 0) {
+                    throw new Error('매치 상세 정보를 가져올 수 없습니다.');
+                }
+                
+                displayResults(gameName, tagLine, puuid, matches, foundRegion.toUpperCase());
                 
             } catch (error) {
                 showError(error.message);
@@ -623,7 +672,7 @@
             }
         }
         
-        function displayResults(gameName, tagLine, puuid, matches) {
+        function displayResults(gameName, tagLine, puuid, matches, region) {
             // 플레이어 헤더
             const playerHeader = document.getElementById('playerHeader');
             
@@ -648,6 +697,9 @@
             
             playerHeader.innerHTML = `
                 <h2>${gameName}#${tagLine}</h2>
+                <div style="color: var(--accent-blue); font-size: 1rem; margin-bottom: 1rem; letter-spacing: 0.1em;">
+                    🌍 서버: ${region}
+                </div>
                 <div class="player-stats">
                     <div class="stat-box">
                         <div class="stat-label">승률</div>
