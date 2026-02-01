@@ -225,13 +225,9 @@
             z-index: 1;
         }
         
-        .api-info {
-            color: var(--text-secondary);
-            font-size: 0.9rem;
-            margin-top: 1rem;
-            padding: 0.5rem;
-            background: rgba(255,70,85,0.1);
-            border-left: 3px solid var(--primary-red);
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
         }
         
         /* Loading */
@@ -297,6 +293,8 @@
             letter-spacing: 0.1em;
             color: var(--primary-red);
             margin-bottom: 0.5rem;
+            position: relative;
+            z-index: 1;
         }
         
         .player-stats {
@@ -304,6 +302,8 @@
             grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
             gap: 1rem;
             margin-top: 1rem;
+            position: relative;
+            z-index: 1;
         }
         
         .stat-box {
@@ -404,6 +404,17 @@
             width: 8px;
         }
         
+        .match-card:nth-child(1) { animation-delay: 0.1s; }
+        .match-card:nth-child(2) { animation-delay: 0.2s; }
+        .match-card:nth-child(3) { animation-delay: 0.3s; }
+        .match-card:nth-child(4) { animation-delay: 0.4s; }
+        .match-card:nth-child(5) { animation-delay: 0.5s; }
+        
+        @keyframes slideInRight {
+            from { transform: translateX(50px); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        
         .match-header {
             display: flex;
             justify-content: space-between;
@@ -453,17 +464,6 @@
             margin-top: 1rem;
         }
         
-        .match-card:nth-child(1) { animation-delay: 0.1s; }
-        .match-card:nth-child(2) { animation-delay: 0.2s; }
-        .match-card:nth-child(3) { animation-delay: 0.3s; }
-        .match-card:nth-child(4) { animation-delay: 0.4s; }
-        .match-card:nth-child(5) { animation-delay: 0.5s; }
-        
-        @keyframes slideInRight {
-            from { transform: translateX(50px); opacity: 0; }
-            to { transform: translateX(0); opacity: 1; }
-        }
-        
         .stat {
             text-align: center;
         }
@@ -499,6 +499,30 @@
             pointer-events: none;
         }
         
+        /* Pagination */
+        .pagination {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 1rem;
+            margin-top: 2rem;
+            padding: 2rem;
+        }
+        
+        .pagination button {
+            padding: 0.8rem 2rem;
+            font-size: 1.2rem;
+            min-width: 120px;
+        }
+        
+        .page-info {
+            color: var(--text-primary);
+            font-size: 1.2rem;
+            font-weight: 600;
+            padding: 0 1rem;
+            letter-spacing: 0.05em;
+        }
+        
         .error-message {
             display: none;
             background: rgba(255,70,85,0.15);
@@ -530,6 +554,10 @@
             .match-agent {
                 display: none;
             }
+            
+            .pagination {
+                flex-direction: column;
+            }
         }
     </style>
 </head>
@@ -550,13 +578,15 @@
                 <input type="text" id="tagLine" placeholder="태그 (예: KR1)" value="">
                 <button onclick="searchPlayer()"><span>SEARCH</span></button>
             </div>
-
         </div>
     </div>
     
     <div class="loading" id="loading">
         <div style="font-family: 'Bebas Neue', sans-serif; font-size: 2rem; letter-spacing: 0.2em;">
             LOADING MATCH DATA...
+        </div>
+        <div id="searchStatus" style="margin-top: 1rem; color: var(--accent-blue); font-size: 1.2rem;">
+            전 세계 서버 검색 중...
         </div>
     </div>
     
@@ -565,6 +595,11 @@
     <div class="results-container" id="resultsContainer">
         <div class="player-header" id="playerHeader"></div>
         <div class="matches-list" id="matchesList"></div>
+        <div class="pagination">
+            <button onclick="previousPage()" id="prevBtn"><span>◀ 이전</span></button>
+            <div class="page-info" id="pageInfo"></div>
+            <button onclick="nextPage()" id="nextBtn"><span>다음 ▶</span></button>
+        </div>
     </div>
 
     <script>
@@ -575,6 +610,16 @@
             account: ['americas', 'asia', 'europe', 'sea'],
             match: ['na', 'eu', 'ap', 'kr', 'br', 'latam']
         };
+        
+        // 전역 변수
+        let allMatchIds = [];
+        let currentPage = 1;
+        let matchesPerPage = 10;
+        let currentMatchRegion = '';
+        let currentPuuid = '';
+        let currentGameName = '';
+        let currentTagLine = '';
+        let currentRegion = '';
         
         async function searchPlayer() {
             const gameName = document.getElementById('gameName').value.trim();
@@ -594,23 +639,35 @@
                 let accountData = null;
                 let foundRegion = null;
                 
+                const statusDiv = document.getElementById('searchStatus');
+                
                 for (const region of REGIONS.account) {
                     try {
+                        statusDiv.textContent = `🔍 ${region.toUpperCase()} 서버 검색 중...`;
+                        
                         const accountUrl = `https://${region}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}?api_key=${API_KEY}`;
                         const accountResponse = await fetch(accountUrl);
                         
                         if (accountResponse.ok) {
                             accountData = await accountResponse.json();
                             foundRegion = region;
+                            statusDiv.textContent = `✅ ${region.toUpperCase()} 서버에서 발견!`;
                             break;
+                        } else if (accountResponse.status === 403) {
+                            throw new Error('API 키가 만료되었거나 유효하지 않습니다. 새로운 API 키가 필요합니다.');
+                        } else if (accountResponse.status === 429) {
+                            throw new Error('요청 제한 초과! 잠시 후 다시 시도해주세요.');
                         }
                     } catch (e) {
+                        if (e.message.includes('API 키') || e.message.includes('요청 제한')) {
+                            throw e;
+                        }
                         continue;
                     }
                 }
                 
                 if (!accountData) {
-                    throw new Error('플레이어를 찾을 수 없습니다. 닉네임과 태그를 확인해주세요.');
+                    throw new Error('플레이어를 찾을 수 없습니다. 닉네임#태그를 정확히 입력했는지 확인해주세요.');
                 }
                 
                 const puuid = accountData.puuid;
@@ -631,6 +688,7 @@
                 
                 for (const region of possibleMatchRegions) {
                     try {
+                        statusDiv.textContent = `📊 매치 데이터 로딩 중...`;
                         const matchListUrl = `https://${region}.api.riotgames.com/val/match/v1/matchlists/by-puuid/${puuid}?api_key=${API_KEY}`;
                         const matchListResponse = await fetch(matchListUrl);
                         
@@ -648,22 +706,17 @@
                     throw new Error('매치 기록을 찾을 수 없습니다. 최근 게임 기록이 없을 수 있습니다.');
                 }
                 
-                const matchIds = matchListData.history.slice(0, 10).map(m => m.matchId);
+                // 전체 매치 ID 저장
+                allMatchIds = matchListData.history.map(m => m.matchId);
+                currentPage = 1;
+                currentMatchRegion = matchRegion;
+                currentPuuid = puuid;
+                currentGameName = gameName;
+                currentTagLine = tagLine;
+                currentRegion = foundRegion.toUpperCase();
                 
-                // 4. 각 매치 상세 정보 가져오기
-                const matchPromises = matchIds.map(matchId => 
-                    fetch(`https://${matchRegion}.api.riotgames.com/val/match/v1/matches/${matchId}?api_key=${API_KEY}`)
-                        .then(res => res.json())
-                        .catch(e => null)
-                );
-                
-                const matches = (await Promise.all(matchPromises)).filter(m => m !== null);
-                
-                if (matches.length === 0) {
-                    throw new Error('매치 상세 정보를 가져올 수 없습니다.');
-                }
-                
-                displayResults(gameName, tagLine, puuid, matches, foundRegion.toUpperCase());
+                // 첫 페이지 로드
+                await loadPage(1);
                 
             } catch (error) {
                 showError(error.message);
@@ -672,8 +725,37 @@
             }
         }
         
+        async function loadPage(page) {
+            showLoading(true);
+            
+            const start = (page - 1) * matchesPerPage;
+            const end = start + matchesPerPage;
+            const pageMatchIds = allMatchIds.slice(start, end);
+            
+            // 매치 상세 정보 가져오기
+            const matchPromises = pageMatchIds.map(matchId => 
+                fetch(`https://${currentMatchRegion}.api.riotgames.com/val/match/v1/matches/${matchId}?api_key=${API_KEY}`)
+                    .then(res => res.json())
+                    .catch(e => null)
+            );
+            
+            const matches = (await Promise.all(matchPromises)).filter(m => m !== null);
+            
+            if (matches.length === 0) {
+                showError('매치 상세 정보를 가져올 수 없습니다.');
+                showLoading(false);
+                return;
+            }
+            
+            currentPage = page;
+            displayResults(currentGameName, currentTagLine, currentPuuid, matches, currentRegion);
+            updatePagination();
+            
+            showLoading(false);
+        }
+        
         function displayResults(gameName, tagLine, puuid, matches, region) {
-            // 플레이어 헤더
+            // 플레이어 헤더 (전체 통계 계산)
             const playerHeader = document.getElementById('playerHeader');
             
             let totalKills = 0, totalDeaths = 0, totalAssists = 0;
@@ -697,12 +779,12 @@
             
             playerHeader.innerHTML = `
                 <h2>${gameName}#${tagLine}</h2>
-                <div style="color: var(--accent-blue); font-size: 1rem; margin-bottom: 1rem; letter-spacing: 0.1em;">
-                    🌍 서버: ${region}
+                <div style="color: var(--accent-blue); font-size: 1rem; margin-bottom: 1rem; letter-spacing: 0.1em; position: relative; z-index: 1;">
+                    🌍 서버: ${region} | 총 ${allMatchIds.length}경기
                 </div>
                 <div class="player-stats">
                     <div class="stat-box">
-                        <div class="stat-label">승률</div>
+                        <div class="stat-label">현재 페이지 승률</div>
                         <div class="stat-value" style="color: ${winRate >= 50 ? 'var(--success)' : 'var(--defeat)'}">
                             ${winRate}% (${wins}승 ${matches.length - wins}패)
                         </div>
@@ -716,7 +798,7 @@
                         <div class="stat-value">${totalKills}</div>
                     </div>
                     <div class="stat-box">
-                        <div class="stat-label">최근 게임</div>
+                        <div class="stat-label">표시 중</div>
                         <div class="stat-value">${matches.length}경기</div>
                     </div>
                 </div>
@@ -804,6 +886,29 @@
             document.getElementById('resultsContainer').style.display = 'block';
         }
         
+        function updatePagination() {
+            const totalPages = Math.ceil(allMatchIds.length / matchesPerPage);
+            document.getElementById('pageInfo').textContent = `${currentPage} / ${totalPages}`;
+            
+            document.getElementById('prevBtn').disabled = currentPage === 1;
+            document.getElementById('nextBtn').disabled = currentPage === totalPages;
+        }
+        
+        async function previousPage() {
+            if (currentPage > 1) {
+                await loadPage(currentPage - 1);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+        }
+        
+        async function nextPage() {
+            const totalPages = Math.ceil(allMatchIds.length / matchesPerPage);
+            if (currentPage < totalPages) {
+                await loadPage(currentPage + 1);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+        }
+        
         function getKDAColor(kda) {
             if (kda >= 3) return 'var(--success)';
             if (kda >= 1.5) return 'var(--accent-blue)';
@@ -836,7 +941,13 @@
         
         function showError(message) {
             const errorDiv = document.getElementById('errorMessage');
-            errorDiv.textContent = message;
+            errorDiv.innerHTML = `
+                <div style="font-size: 1.3rem; margin-bottom: 1rem;">❌ ${message}</div>
+                <div style="font-size: 0.9rem; color: var(--text-secondary);">
+                    💡 팁: 닉네임#태그를 정확히 입력했는지 확인하세요 (예: Hide#KR1)<br>
+                    💡 최근 게임 기록이 있는 계정만 검색 가능합니다
+                </div>
+            `;
             errorDiv.style.display = 'block';
         }
         
